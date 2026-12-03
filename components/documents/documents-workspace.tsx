@@ -701,14 +701,11 @@ export default function DocumentsPage() {
     const isMobile = useIsMobile()
     const canAccessELearning =
         user?.department === "Cửa hàng" || user?.role === "admin" || user?.role === "ceo"
-    const isStoreTrainer = user?.role === "store_trainer" && user?.department === "Cửa hàng"
     const isLeaderOrAdmin =
         user?.role === "leader" ||
         user?.role === "admin" ||
         user?.role === "ceo" ||
-        isStoreTrainer
-    // Trainers manage learning content but can also take quizzes themselves.
-    const canTakeLearningQuiz = !isLeaderOrAdmin || isStoreTrainer
+        (user?.role === "store_trainer" && user?.department === "Cửa hàng")
     const canViewTeamLearningReports =
         isLeaderOrAdmin ||
         (user?.department === "Cửa hàng" &&
@@ -717,7 +714,7 @@ export default function DocumentsPage() {
     const canManageTests =
         isAdminLikeRole(user?.role) ||
         (user?.role === "leader" && user?.department === "Vận hành") ||
-        isStoreTrainer
+        (user?.role === "store_trainer" && user?.department === "Cửa hàng")
     const canToggleTestLock = canManageTests
     const canUploadDocuments = isLeaderOrAdmin || user?.department === "Cửa hàng"
     const isStoreVideoOnlyUploader = !isLeaderOrAdmin && user?.department === "Cửa hàng"
@@ -5210,9 +5207,9 @@ export default function DocumentsPage() {
                         )}
                     </div>
 
-                    {/* Attempt status (employee/trainer) / stats (leader) */}
+                    {/* Attempt status (employee) / stats (leader) */}
                     <div className="mb-4 flex-1">
-                        {canTakeLearningQuiz && quiz && (
+                        {!isLeaderOrAdmin && quiz && (
                             attempt ? (
                                 <div className={`flex items-center gap-2 px-3 py-2 rounded-lg ${attempt.score >= QUIZ_PASS_SCORE ? "bg-green-50 dark:bg-green-900/20" : attempt.score >= 50 ? "bg-yellow-50 dark:bg-yellow-900/20" : "bg-red-50 dark:bg-red-900/20"}`}>
                                     <Trophy className={`w-4 h-4 ${attempt.score >= QUIZ_PASS_SCORE ? "text-green-600" : attempt.score >= 50 ? "text-yellow-600" : "text-red-500"}`} />
@@ -5240,8 +5237,8 @@ export default function DocumentsPage() {
                             </Button>
                         )}
 
-                        {/* Employee/trainer: take quiz */}
-                        {canTakeLearningQuiz && quiz && !attempt && (
+                        {/* Employee: take quiz */}
+                        {!isLeaderOrAdmin && quiz && !attempt && (
                             <Button
                                 size="sm"
                                 className="bg-blue-600 hover:bg-blue-700 text-xs h-8"
@@ -5251,8 +5248,8 @@ export default function DocumentsPage() {
                             </Button>
                         )}
 
-                        {/* Employee/trainer: review result */}
-                        {canTakeLearningQuiz && quiz && attempt && (
+                        {/* Employee: review result */}
+                        {!isLeaderOrAdmin && quiz && attempt && (
                             <Button size="sm" variant="outline" className="bg-transparent text-xs h-8"
                                 onClick={() => setQuizTakeModal((prev) => ({ ...prev, open: true, quiz, documentId: doc.id, isSubmitted: true, result: attempt }))}>
                                 <BarChart2 className="w-3 h-3 mr-1" />Xem kết quả
@@ -5596,7 +5593,7 @@ export default function DocumentsPage() {
                                 )
                                 const isCurrentLessonCompleted = isLeaderOrAdmin || learningProgress.completedDocIds.includes(doc.id) || hasCompletedAllPlanSteps
                                 const canGoNext = !!nextDoc
-                                const shouldPromoteQuiz = Boolean(canTakeLearningQuiz && quiz && isCurrentLessonCompleted && !attempt && !isLearningFullscreen)
+                                const shouldPromoteQuiz = Boolean(!isLeaderOrAdmin && quiz && isCurrentLessonCompleted && !attempt && !isLearningFullscreen)
                                 const prevPlanStep = hasLearningPlan && activePlanStepIndex > 0
                                     ? learningPlanSteps[activePlanStepIndex - 1] ?? null
                                     : null
@@ -6259,7 +6256,7 @@ export default function DocumentsPage() {
                                                         <span className="flex items-center gap-1.5"><Timer className="w-4 h-4 text-violet-400" />{quiz.durationMinutes} phút</span>
                                                     </div>
 
-                                                    {canTakeLearningQuiz && (
+                                                    {!isLeaderOrAdmin && (
                                                         attempt ? (
                                                             <div className="space-y-4">
                                                                 <div className={`flex items-start gap-4 rounded-xl p-4 sm:items-center sm:gap-5 sm:p-5 ${attempt.score >= QUIZ_PASS_SCORE ? "bg-green-50 dark:bg-green-900/20" : attempt.score >= 50 ? "bg-amber-50 dark:bg-amber-900/20" : "bg-red-50 dark:bg-red-900/20"}`}>
@@ -6282,7 +6279,7 @@ export default function DocumentsPage() {
                                                             <div className="space-y-3">
                                                                 <Button
                                                                     className="bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
-                                                                    disabled={(!isStoreTrainer && !isCurrentLessonCompleted) || blockedQuizDocIdsByViolation.has(doc.id)}
+                                                                    disabled={!isCurrentLessonCompleted || blockedQuizDocIdsByViolation.has(doc.id)}
                                                                     onClick={() => handleOpenQuizTake(doc)}
                                                                 >
                                                                     <ClipboardCheck className="w-4 h-4 mr-2" />Bắt đầu kiểm tra
@@ -6292,7 +6289,7 @@ export default function DocumentsPage() {
                                                                         Bài kiểm tra đã bị kết thúc do vi phạm 2 lần.
                                                                     </p>
                                                                 )}
-                                                                {!isStoreTrainer && !isCurrentLessonCompleted && (
+                                                                {!isCurrentLessonCompleted && (
                                                                     <p className="text-xs text-amber-600 dark:text-amber-400">
                                                                         Cần học xong tất cả slide trước khi làm bài kiểm tra.
                                                                     </p>

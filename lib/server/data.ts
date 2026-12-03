@@ -8431,6 +8431,7 @@ export async function submitQuizAttempt(
   const passScore = 90;
   const actor = await getSessionActor(sessionUserId);
   if (!actor) throw new Error("Unauthorized");
+  if (actor.user.role === "store_trainer") throw new Error("Forbidden");
 
   const buildGradedAttempt = async (quiz: DbLearningQuiz): Promise<DbQuizAttempt> => {
     const normalizedTextAnswers = quiz.questions.map((_, index) =>
