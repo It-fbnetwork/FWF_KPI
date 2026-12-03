@@ -84,6 +84,8 @@ function shuffle<T>(items: T[]) {
 }
 
 function buildFallbackQuestionsFromText(text: string, count: number): NormalizedQuestion[] {
+  if (count <= 0) return [];
+
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -103,26 +105,55 @@ function buildFallbackQuestionsFromText(text: string, count: number): Normalized
 
   if (snippets.length < 4) return [];
 
+  const prompts = [
+    "Theo nội dung tài liệu, nhận định nào dưới đây xuất hiện trong bài học?",
+    "Nội dung nào sau đây được đề cập trong tài liệu?",
+    "Đâu là thông tin đúng theo tài liệu?",
+    "Theo bài học, phát biểu nào phù hợp nhất?",
+  ];
+
   const output: NormalizedQuestion[] = [];
   for (let i = 0; i < count; i++) {
     const correct = snippets[i % snippets.length]!;
     const wrongPool = snippets.filter((snippet) => snippet !== correct);
-    const wrong = shuffle(wrongPool).slice(0, 3);
-    if (wrong.length < 3) break;
-    const options = shuffle([correct, ...wrong]).slice(0, 4);
+    let wrong = shuffle(wrongPool).slice(0, 3);
+    while (wrong.length < 3) {
+      wrong.push(`Thông tin bổ sung không có trong tài liệu (${wrong.length + 1}).`);
+    }
+    const options = shuffle([correct, ...wrong]).slice(0, 4) as [string, string, string, string];
     const correctIndex = options.indexOf(correct);
     if (correctIndex < 0) continue;
 
     output.push({
       type: "mcq",
-      text: `Theo nội dung tài liệu, nhận định nào dưới đây xuất hiện trong bài học?`,
-      options: options as [string, string, string, string],
+      text: prompts[i % prompts.length]!,
+      options,
       correctIndex,
       explanation: "Đây là nội dung xuất hiện trực tiếp trong tài liệu gốc.",
     });
   }
 
   return output;
+}
+
+function fillMcqToCount(
+  questions: NormalizedQuestion[],
+  count: number,
+  textContent: string,
+  documentName: string
+): NormalizedQuestion[] {
+  if (count <= 0) return [];
+  if (questions.length >= count) return questions.slice(0, count);
+
+  const shortfall = count - questions.length;
+  const fromText = buildFallbackQuestionsFromText(textContent, shortfall);
+  const merged = [...questions, ...fromText];
+  if (merged.length >= count) return merged.slice(0, count);
+
+  return [
+    ...merged,
+    ...buildTitleBasedFallbackQuestions(documentName, count - merged.length),
+  ];
 }
 
 function buildTitleBasedFallbackQuestions(title: string, count: number): NormalizedQuestion[] {
@@ -254,25 +285,52 @@ export async function POST(request: Request, { params }: Params) {
     }
 
     let rawContent = "";
-    const baseSystemPrompt = `Bạn là chuyên gia tạo bài kiểm tra nội bộ doanh nghiệp. Luôn trả về JSON hợp lệ với key "questions" là array câu hỏi.`;
-    const baseUserPrompt = `Tạo bài kiểm tra tiếng Việt từ nội dung tài liệu bên dưới:
+    const totalRequired = mcqCount + essayCount;
+    const baseSystemPrompt = `Bạn là chuyên gia tạo bài kiểm tra nội bộ doanh nghiệp.
+BẮT BUỘC:
+- Chỉ trả về JSON hợp lệ (không markdown, không giải thích ngoài JSON).
+- Key "questions" phải là array có ĐÚNG ${totalRequired} phần tử.
+- Trong đó ĐÚNG ${mcqCount} câu type="mcq" và ĐÚNG ${essayCount} câu type="essay".
+- Không được thiếu, không được thừa, không được bỏ qua câu nào.
+- Mỗi câu phải đủ field theo schema; câu thiếu field = sai.`;
+    const baseUserPrompt = `Tạo bài kiểm tra tiếng Việt từ nội dung tài liệu bên dưới.
+
+YÊU CẦU SỐ LƯỢNG (CỨNG — KHÔNG ĐƯỢC LỆCH):
 - Đúng ${mcqCount} câu trắc nghiệm (type="mcq")
 - Đúng ${essayCount} câu tự luận (type="essay")
+- Tổng questions.length phải = ${totalRequired}
+- Nếu chưa đủ ${totalRequired} câu thì tiếp tục tạo thêm đến khi đủ rồi mới trả JSON
+- Nếu đang thừa thì bỏ bớt đến đúng ${totalRequired} câu
+- Không trả lời dạng "tôi chỉ tạo được ít hơn"; phải luôn đủ số lượng
 
-Quy tắc trắc nghiệm (mcq):
-- Mỗi câu có đúng 4 đáp án, chỉ 1 đúng
-- "correctIndex" là số nguyên: 0=A, 1=B, 2=C, 3=D
-- "explanation" giải thích ngắn 1-2 câu tại sao đáp án đó đúng
+Quy tắc trắc nghiệm (mcq) — mỗi câu bắt buộc:
+- "type": "mcq"
+- "text": câu hỏi rõ, tiếng Việt, tối thiểu 10 ký tự
+- "options": đúng 4 chuỗi khác nhau, không rỗng
+- "correctIndex": số nguyên 0|1|2|3 (chỉ 1 đáp án đúng)
+- "explanation": 1-2 câu giải thích vì sao đáp án đúng
 
-Quy tắc tự luận (essay):
-- Câu hỏi mở, yêu cầu giải thích/áp dụng theo tài liệu
-- "sampleAnswer" là đáp án mẫu ngắn để trainer/AI chấm
-- options = [], correctIndex = -1
+Quy tắc tự luận (essay) — mỗi câu bắt buộc:
+- "type": "essay"
+- "text": câu hỏi mở, bám tài liệu
+- "options": []
+- "correctIndex": -1
+- "explanation": gợi ý chấm ngắn
+- "sampleAnswer": đáp án mẫu ngắn để trainer/AI chấm
 
-Câu hỏi bám sát nội dung, rõ ràng, không mơ hồ.
+Chất lượng:
+- Câu hỏi bám sát nội dung tài liệu, rõ ràng, không trùng ý
+- Không để options thiếu/thừa, không để text/options rỗng
 
-Trả về JSON theo đúng cấu trúc:
-{"questions":[{"type":"mcq","text":"...","options":["A","B","C","D"],"correctIndex":0,"explanation":"..."},{"type":"essay","text":"...","options":[],"correctIndex":-1,"explanation":"...","sampleAnswer":"..."}]}`;
+Trả về JSON đúng cấu trúc (ví dụ schema):
+{"questions":[{"type":"mcq","text":"...","options":["A","B","C","D"],"correctIndex":0,"explanation":"..."},{"type":"essay","text":"...","options":[],"correctIndex":-1,"explanation":"...","sampleAnswer":"..."}]}
+
+KIỂM TRA CUỐI TRƯỚC KHI TRẢ:
+1) questions.length === ${totalRequired}
+2) số mcq === ${mcqCount}
+3) số essay === ${essayCount}
+4) mọi mcq có đúng 4 options + correctIndex hợp lệ
+Chỉ trả JSON khi cả 4 điều trên đúng.`;
     let groqErrorSummary = "";
 
     // PDF pipeline: send original PDF bytes to Gemini first for better extraction quality.
@@ -282,7 +340,7 @@ Trả về JSON theo đúng cấu trúc:
         const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
         const pdfResult = await model.generateContent([
           {
-            text: `${baseSystemPrompt}\n\n${baseUserPrompt}\n\nTên tài liệu: "${doc.name}". Dựa vào file PDF đính kèm, chỉ trả về JSON.`,
+            text: `${baseSystemPrompt}\n\n${baseUserPrompt}\n\nTên tài liệu: "${doc.name}". Dựa vào file PDF đính kèm, chỉ trả về JSON với ĐÚNG ${totalRequired} câu (mcq=${mcqCount}, essay=${essayCount}).`,
           },
           {
             inlineData: {
@@ -394,7 +452,8 @@ ${baseUserPrompt}
 NỘI DUNG TÀI LIỆU (tên: "${doc.name}"):
 ${cleanedText}
 
-CHỈ TRẢ VỀ JSON, KHÔNG GIẢI THÍCH THÊM.`;
+CHỈ TRẢ VỀ JSON, KHÔNG GIẢI THÍCH THÊM.
+BẮT BUỘC: questions.length = ${totalRequired} (mcq=${mcqCount}, essay=${essayCount}).`;
         const geminiResult = await model.generateContent(geminiPrompt);
         rawContent = geminiResult.response.text() ?? "";
       } catch (geminiError) {
@@ -404,7 +463,7 @@ CHỈ TRẢ VỀ JSON, KHÔNG GIẢI THÍCH THÊM.`;
     }
 
     if (!rawContent) {
-      const fallbackMcq = buildFallbackQuestionsFromText(textContent, mcqCount);
+      const fallbackMcq = fillMcqToCount([], mcqCount, textContent, doc.name);
       const fallbackEssay = buildFallbackEssayQuestions(doc.name, essayCount);
       if (fallbackMcq.length > 0 || fallbackEssay.length > 0) {
         return NextResponse.json({
@@ -427,10 +486,9 @@ CHỈ TRẢ VỀ JSON, KHÔNG GIẢI THÍCH THÊM.`;
     }
 
     const questions = Array.isArray(parsed.questions) ? parsed.questions : [];
-    const validatedMcq = questions
+    const validatedMcqRaw = questions
       .filter((q) => (q.type ?? "mcq") !== "essay")
       .filter((q) => q.text && Array.isArray(q.options) && q.options.length === 4 && typeof q.correctIndex === "number")
-      .slice(0, mcqCount)
       .map((q) => ({
         type: "mcq" as const,
         text: q.text,
@@ -445,7 +503,10 @@ CHỈ TRẢ VỀ JSON, KHÔNG GIẢI THÍCH THÊM.`;
         explanation: isReadableQuestionText(q.explanation) ? q.explanation : "Đáp án đúng dựa theo nội dung tài liệu.",
       }));
 
-    const validatedEssay = questions
+    const validatedMcq = fillMcqToCount(validatedMcqRaw, mcqCount, textContent, doc.name);
+    const toppedUpMcq = validatedMcqRaw.length < mcqCount;
+
+    const validatedEssayRaw = questions
       .filter((q) => q.type === "essay")
       .filter((q) => isReadableQuestionText(q.text ?? ""))
       .slice(0, essayCount)
@@ -462,29 +523,41 @@ CHỈ TRẢ VỀ JSON, KHÔNG GIẢI THÍCH THÊM.`;
           : "Trả lời bám sát nội dung tài liệu.",
       }));
 
-    const validated = [
-      ...validatedMcq,
-      ...(validatedEssay.length >= essayCount
-        ? validatedEssay
-        : [...validatedEssay, ...buildFallbackEssayQuestions(doc.name, essayCount - validatedEssay.length)]),
-    ];
+    const validatedEssay =
+      validatedEssayRaw.length >= essayCount
+        ? validatedEssayRaw.slice(0, essayCount)
+        : [...validatedEssayRaw, ...buildFallbackEssayQuestions(doc.name, essayCount - validatedEssayRaw.length)];
+    const toppedUpEssay = validatedEssayRaw.length < essayCount;
 
-    if (validated.length === 0 || (mcqCount > 0 && validatedMcq.length === 0)) {
-      const fallbackMcq = buildFallbackQuestionsFromText(textContent, mcqCount);
+    const validated = [...validatedMcq, ...validatedEssay];
+
+    if (validated.length === 0 || validated.length < mcqCount + essayCount) {
+      const fallbackMcq = fillMcqToCount([], mcqCount, textContent, doc.name);
       const fallbackEssay = buildFallbackEssayQuestions(doc.name, essayCount);
-      if (fallbackMcq.length > 0 || fallbackEssay.length > 0) {
+      if (fallbackMcq.length + fallbackEssay.length > 0) {
         return NextResponse.json({
           ok: true,
           questions: [...fallbackMcq, ...fallbackEssay],
           documentName: doc.name,
           fallback: true,
-          warning: "AI trả kết quả chưa hợp lệ, hệ thống đã tạo bộ câu hỏi nháp để bạn chỉnh sửa.",
+          warning: "AI trả kết quả chưa hợp lệ, hệ thống đã tạo đủ số câu hỏi nháp để bạn chỉnh sửa.",
         });
       }
       return NextResponse.json({ ok: false, message: "Không thể tạo câu hỏi từ nội dung này, thử lại." }, { status: 422 });
     }
 
-    return NextResponse.json({ ok: true, questions: validated, documentName: doc.name });
+    return NextResponse.json({
+      ok: true,
+      questions: validated,
+      documentName: doc.name,
+      ...(toppedUpMcq || toppedUpEssay
+        ? {
+            toppedUp: true,
+            warning:
+              "AI trả thiếu hoặc có câu không hợp lệ; hệ thống đã bù đủ đúng số lượng đã nhập. Nên rà lại các câu cuối.",
+          }
+        : {}),
+    });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Lỗi tạo câu hỏi tự động";
     return NextResponse.json({ ok: false, message: msg }, { status: 500 });

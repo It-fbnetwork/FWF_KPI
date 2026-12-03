@@ -1134,12 +1134,26 @@ function getStatusColor(status: Task["status"]) {
   return "bg-pink-100 text-pink-800 dark:bg-pink-900 dark:text-pink-300";
 }
 
+/** Team id used by department IT — content owned by this team is visible to everyone. */
+const IT_TEAM_ID = "dev";
+
+function isItTeamId(teamId: string | null | undefined) {
+  return teamId === IT_TEAM_ID;
+}
+
+function isItOwnedContent(
+  ownerTeam: string | undefined,
+  ownerUser?: Pick<UserAccount, "department"> | null
+) {
+  return isItTeamId(ownerTeam) || ownerUser?.department === "IT";
+}
+
 function mapDepartmentToTeamId(department: Department) {
   switch (department) {
     case "Marketing":
       return "marketing";
     case "IT":
-      return "dev";
+      return IT_TEAM_ID;
     case "Vận hành":
       return "product";
     case "Kế toán":
@@ -1830,6 +1844,10 @@ function canActorViewDocument(
 
   const visibility = document.visibility ?? "team";
   const ownerTeam = personTeamMap.get(document.ownerId);
+  const ownerUser = ownerUserByPersonId?.get(document.ownerId);
+  // IT is a shared/system team: everything they create is visible to all accounts.
+  if (isItOwnedContent(ownerTeam, ownerUser)) return true;
+
   const isSameOwnerTeam = !ownerTeam || actor.person.team === ownerTeam;
 
   const ownerRoles = personRolesMap.get(document.ownerId);
@@ -2394,6 +2412,13 @@ export async function getDocumentRealtimeAudience(documentId: string) {
       personRolesMap.set(user.personId, roles);
     }
     const ownerTeam = personTeamMap.get(document.ownerId);
+    const ownerUser = allUsers.map(mapDbUser).find((user) => user.personId === document.ownerId);
+    if (isItOwnedContent(ownerTeam, ownerUser)) {
+      return {
+        personIds: await getAllRealtimePersonIds(),
+        documentName: document.name,
+      };
+    }
     const ownerRoles = personRolesMap.get(document.ownerId);
     const ownerIsLeaderCreator = Boolean(ownerRoles?.has("leader")) && !Boolean(ownerRoles?.has("admin") || ownerRoles?.has("ceo"));
     const visibility = document.visibility ?? "team";
@@ -2431,7 +2456,7 @@ export async function getDocumentRealtimeAudience(documentId: string) {
   const [document, allPeople, allUsers] = await Promise.all([
     db.collection<DbDocument>("documents").findOne({ _id: documentId }),
     db.collection<DbPerson>("people").find().toArray(),
-    db.collection<DbUser>("users").find({}, { projection: { personId: 1, role: 1 } }).toArray(),
+    db.collection<DbUser>("users").find({}, { projection: { personId: 1, role: 1, department: 1 } }).toArray(),
   ]);
 
   if (!document) {
@@ -2450,6 +2475,13 @@ export async function getDocumentRealtimeAudience(documentId: string) {
   }
 
   const ownerTeam = personTeamMap.get(document.ownerId);
+  const ownerUser = allUsers.map(mapDbUser).find((user) => user.personId === document.ownerId);
+  if (isItOwnedContent(ownerTeam, ownerUser)) {
+    return {
+      personIds: await getAllRealtimePersonIds(),
+      documentName: document.name,
+    };
+  }
   const ownerRoles = personRolesMap.get(document.ownerId);
   const ownerIsLeaderCreator =
     Boolean(ownerRoles?.has("leader")) &&
@@ -7292,7 +7324,7 @@ export async function getDocumentsData(sessionUserId?: string | null, folderId?:
   const [allDocs, allPeople, allUsers] = await Promise.all([
     db.collection<DbDocument>("documents").find(query, { sort: { modifiedAt: -1 } }).toArray(),
     db.collection<DbPerson>("people").find().toArray(),
-    db.collection<DbUser>("users").find({}, { projection: { personId: 1, role: 1 } }).toArray(),
+    db.collection<DbUser>("users").find({}, { projection: { personId: 1, role: 1, department: 1, storeLeadUserId: 1 } }).toArray(),
   ]);
 
   const personTeamMap = new Map(allPeople.map((p) => [p._id, p.teamId]));
@@ -7612,13 +7644,17 @@ export async function getFoldersData(sessionUserId?: string | null) {
   if (shouldUsePostgresDataProvider()) {
     const query = actor.isAdmin
       ? "select * from document_folders order by created_at desc nulls last"
-      : "select * from document_folders where team_id = $1 order by created_at desc nulls last";
-    const result = actor.isAdmin ? await pgQuery(query) : await pgQuery(query, [actor.person.team]);
+      : "select * from document_folders where team_id = $1 or team_id = $2 order by created_at desc nulls last";
+    const result = actor.isAdmin
+      ? await pgQuery(query)
+      : await pgQuery(query, [actor.person.team, IT_TEAM_ID]);
     return result.rows.map((row) => mapDbFolder(mapPgFolderRow(row)));
   }
 
   const db = await getMongoDb();
-  const folderQuery = actor.isAdmin ? {} : { teamId: actor.person.team };
+  const folderQuery = actor.isAdmin
+    ? {}
+    : { $or: [{ teamId: actor.person.team }, { teamId: IT_TEAM_ID }] };
   const folders = await db
     .collection<DbFolder>("document_folders")
     .find(folderQuery, { sort: { createdAt: -1 } })
