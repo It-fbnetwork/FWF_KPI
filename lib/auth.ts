@@ -63,6 +63,10 @@ export function isAdminLikeRole(role: UserRole | null | undefined) {
   return role === "admin" || role === "ceo";
 }
 
+export function canViewCommissions(role: UserRole | null | undefined) {
+  return isAdminLikeRole(role) || role === "leader" || role === "store_trainer";
+}
+
 export function requiresApprovalRole(role: UserRole | null | undefined) {
   return role === "admin" || role === "ceo" || role === "leader";
 }

@@ -21,7 +21,7 @@ import { useAuth } from "@/components/auth-provider"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { useDirectory } from "@/components/directory-provider"
 import { useWorkspace } from "@/components/workspace-context"
-import { isAdminLikeRole } from "@/lib/auth"
+import { canViewCommissions, isAdminLikeRole } from "@/lib/auth"
 import { findPersonForAuthUser, getTeamById } from "@/lib/people"
 import {
     STORE_BRANCHES_BY_REGION,
@@ -38,6 +38,7 @@ import {
     MessageSquare,
     FileText,
     Receipt,
+    Flower2,
     Settings,
     HelpCircle,
     User,
@@ -53,7 +54,7 @@ import {
     Upload,
 } from "lucide-react"
 
-type SidebarPath = "/" | "/dashboard" | "/projects" | "/people" | "/chats" | "/documents" | "/recipts" | "/tests"
+type SidebarPath = "/" | "/dashboard" | "/projects" | "/people" | "/chats" | "/documents" | "/recipts" | "/tests" | "/hoa-hong"
 
 interface SidebarItem {
     name: string
@@ -253,6 +254,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const isOperationsLeader = user?.role === "leader" && user?.department === "Vận hành"
     if (isOperationsLeader) {
         sidebarItems.splice(3, 0, { name: "Tạo bài kiểm tra", icon: ClipboardCheck, path: "/tests" })
+    }
+
+    if (canViewCommissions(user?.role)) {
+        sidebarItems.splice(1, 0, { name: "Hoa hồng", icon: Flower2, path: "/hoa-hong" })
     }
 
     const colorOptions = [
