@@ -241,6 +241,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             { name: "Nhân sự", icon: Users, path: "/people" },
             { name: "E-learning", icon: FileText, path: "/documents" },
             { name: "Tin nhắn", icon: MessageSquare, path: "/chats" },
+            { name: "Đơn xin nghỉ", icon: Receipt, path: "/recipts" },
         ]
         : [
             { name: "Tổng quan", icon: BarChart3, path: "/dashboard" },
