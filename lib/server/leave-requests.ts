@@ -1,13 +1,19 @@
-import { isAdminLikeRole, type UserAccount } from "@/lib/auth";
+import { isAdminLikeRole, type UserAccount, type UserRole } from "@/lib/auth";
 import {
   canReviewLeaveRequests,
   isLeaveRequestTypeCode,
+  leaveTypeLabel,
   leaveTypeNeedsTime,
   type LeaveRequestRecord,
   type LeaveRequestStatus,
   type LeaveRequestTypeCode,
 } from "@/lib/leave-requests";
 import { getAuthState } from "@/lib/server/data";
+import {
+  isOtpEmailConfigured,
+  sendLeaveRequestDecisionEmail,
+  sendLeaveRequestPendingEmail,
+} from "@/lib/server/mailer";
 import { pgQuery } from "@/lib/postgres";
 import { STORE_BRANCHES } from "@/lib/store-branches";
 
@@ -105,6 +111,199 @@ async function requireUser(sessionUserId?: string | null) {
   const { user } = await getAuthState(sessionUserId);
   if (!user) throw new Error("Unauthorized");
   return user;
+}
+
+function normalizeEmail(email: string) {
+  return email.trim().toLowerCase();
+}
+
+function getAppBaseUrl() {
+  return (
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    process.env.APP_URL?.trim() ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ||
+    "https://kpi.facewashfox.com"
+  );
+}
+
+function getLeaveReceiptsUrl() {
+  return `${getAppBaseUrl().replace(/\/$/, "")}/recipts`;
+}
+
+function getExtraLeaveNotificationEmails() {
+  return (process.env.LEAVE_NOTIFICATION_EMAILS ?? "")
+    .split(",")
+    .map((email) => normalizeEmail(email))
+    .filter(Boolean);
+}
+
+function formatLeaveDateLabel(record: LeaveRequestRecord) {
+  if (leaveTypeNeedsTime(record.leaveType) || record.startDate === record.endDate) {
+    return record.startDate;
+  }
+  return `${record.startDate} → ${record.endDate}`;
+}
+
+function parseStoreBranchIds(raw: unknown): number[] {
+  if (Array.isArray(raw)) {
+    return raw.map((value) => Number(value)).filter((value) => Number.isFinite(value));
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.map((value) => Number(value)).filter((value) => Number.isFinite(value));
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+async function loadVerifiedUsersLite() {
+  const result = await pgQuery(
+    `select id, name, email, role, department, store_branch_ids, store_lead_user_id
+     from users
+     where verified = true`
+  );
+  return result.rows.map((row) => {
+    const record = row as Record<string, unknown>;
+    return {
+      id: String(record.id ?? ""),
+      name: String(record.name ?? ""),
+      email: normalizeEmail(String(record.email ?? "")),
+      role: String(record.role ?? "") as UserRole,
+      department: String(record.department ?? ""),
+      storeBranchIds: parseStoreBranchIds(record.store_branch_ids),
+      storeLeadUserId: record.store_lead_user_id ? String(record.store_lead_user_id) : undefined,
+    };
+  });
+}
+
+async function resolveLeaveReviewerRecipients(record: LeaveRequestRecord) {
+  const users = await loadVerifiedUsersLite();
+  const requesterEmail = users.find((user) => user.id === record.requesterUserId)?.email;
+  const recipients = new Map<string, { email: string; name: string }>();
+
+  const addRecipient = (email: string, name: string) => {
+    const normalized = normalizeEmail(email);
+    if (!normalized || normalized === requesterEmail) return;
+    if (!recipients.has(normalized)) recipients.set(normalized, { email: normalized, name: name || normalized });
+  };
+
+  for (const email of getExtraLeaveNotificationEmails()) {
+    addRecipient(email, email);
+  }
+
+  // Chỉ thông báo: Leader Vận hành + Cửa hàng trưởng (cùng cửa hàng của đơn).
+  for (const candidate of users) {
+    if (candidate.id === record.requesterUserId || !candidate.email) continue;
+
+    const isOpsLeader = candidate.role === "leader" && candidate.department === "Vận hành";
+    const isStoreLead = candidate.role === "store_lead";
+    if (!isOpsLeader && !isStoreLead) continue;
+
+    if (isStoreLead) {
+      const managed = new Set(candidate.storeBranchIds);
+      if (record.storeBranchId) {
+        if (managed.size > 0 && !managed.has(record.storeBranchId)) continue;
+      }
+    }
+
+    addRecipient(candidate.email, candidate.name);
+  }
+
+  return Array.from(recipients.values());
+}
+
+async function resolveLeaveRequesterRecipient(record: LeaveRequestRecord) {
+  const result = await pgQuery(
+    `select name, email from users where id = $1 limit 1`,
+    [record.requesterUserId]
+  );
+  const row = result.rows[0] as Record<string, unknown> | undefined;
+  const email = normalizeEmail(String(row?.email ?? ""));
+  if (!email) return null;
+  return {
+    email,
+    name: String(row?.name ?? record.employeeName),
+  };
+}
+
+async function notifyLeaveRequestPending(record: LeaveRequestRecord) {
+  if (!isOtpEmailConfigured()) {
+    console.warn("[leave-email] Email transport is not configured; skip pending notification.");
+    return;
+  }
+  try {
+    const recipients = await resolveLeaveReviewerRecipients(record);
+    if (recipients.length === 0) {
+      console.warn(`[leave-email] No reviewer recipients for ${record.id}`);
+      return;
+    }
+    const appUrl = getLeaveReceiptsUrl();
+    const typeLabel = leaveTypeLabel(record.leaveType);
+    const dateLabel = formatLeaveDateLabel(record);
+    await Promise.allSettled(
+      recipients.map((recipient) =>
+        sendLeaveRequestPendingEmail({
+          to: recipient.email,
+          recipientName: recipient.name,
+          employeeName: record.employeeName,
+          storeBranchName: record.storeBranchName,
+          leaveTypeLabel: typeLabel,
+          dateLabel,
+          leaveTime: record.leaveTime,
+          reason: record.reason,
+          appUrl,
+        })
+      )
+    );
+  } catch (error) {
+    console.error("[leave-email] Failed to notify pending leave request", error);
+  }
+}
+
+async function notifyLeaveRequestDecision(record: LeaveRequestRecord) {
+  if (!isOtpEmailConfigured()) {
+    console.warn("[leave-email] Email transport is not configured; skip decision notification.");
+    return;
+  }
+  if (record.status !== "approved" && record.status !== "rejected") return;
+  try {
+    const requester = await resolveLeaveRequesterRecipient(record);
+    const extras = getExtraLeaveNotificationEmails()
+      .filter((email) => email !== requester?.email)
+      .map((email) => ({ email, name: email }));
+    const recipients = [...(requester ? [requester] : []), ...extras];
+    if (recipients.length === 0) {
+      console.warn(`[leave-email] No decision recipients for ${record.id}`);
+      return;
+    }
+    const appUrl = getLeaveReceiptsUrl();
+    const typeLabel = leaveTypeLabel(record.leaveType);
+    const dateLabel = formatLeaveDateLabel(record);
+    await Promise.allSettled(
+      recipients.map((recipient) =>
+        sendLeaveRequestDecisionEmail({
+          to: recipient.email,
+          recipientName: recipient.name,
+          employeeName: record.employeeName,
+          storeBranchName: record.storeBranchName,
+          leaveTypeLabel: typeLabel,
+          dateLabel,
+          leaveTime: record.leaveTime,
+          status: record.status as "approved" | "rejected",
+          reviewerName: record.reviewerName,
+          reviewNote: record.reviewNote,
+          appUrl,
+        })
+      )
+    );
+  } catch (error) {
+    console.error("[leave-email] Failed to notify leave decision", error);
+  }
 }
 
 export async function listLeaveRequests(
@@ -240,6 +439,9 @@ export async function createLeaveRequest(
     ]
   );
 
+  // Keep the leave request even if notification email fails.
+  await notifyLeaveRequestPending(record);
+
   return record;
 }
 
@@ -296,6 +498,9 @@ export async function reviewLeaveRequest(
       JSON.stringify(updated),
     ]
   );
+
+  // Keep the review result even if notification email fails.
+  await notifyLeaveRequestDecision(updated);
 
   return updated;
 }

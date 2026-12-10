@@ -344,6 +344,132 @@ export async function sendLearningAnnouncementEmail({
   });
 }
 
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function leaveEmailShell(title: string, bodyHtml: string) {
+  return `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #472317; background: #fff8f0; padding: 24px;">
+      <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #f3d5b5; border-radius: 16px; overflow: hidden;">
+        <div style="background: linear-gradient(135deg, #ad3e15, #d4622a); color: #fff; padding: 18px 22px;">
+          <div style="font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.9;">Face Wash Fox</div>
+          <h2 style="margin: 6px 0 0; font-size: 20px;">${escapeHtml(title)}</h2>
+        </div>
+        <div style="padding: 22px;">${bodyHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+export async function sendLeaveRequestPendingEmail({
+  to,
+  recipientName,
+  employeeName,
+  storeBranchName,
+  leaveTypeLabel,
+  dateLabel,
+  leaveTime,
+  reason,
+  appUrl,
+}: {
+  to: string;
+  recipientName: string;
+  employeeName: string;
+  storeBranchName: string;
+  leaveTypeLabel: string;
+  dateLabel: string;
+  leaveTime?: string;
+  reason: string;
+  appUrl: string;
+}) {
+  const timeLine = leaveTime ? `\n- Vào lúc: ${leaveTime}` : "";
+  await sendTransactionalEmail({
+    to,
+    subject: `FWF - Đơn xin nghỉ cần duyệt: ${employeeName}`,
+    text: `Xin chào ${recipientName}, ${employeeName} vừa gửi đơn xin nghỉ cần duyệt.\n- Cửa hàng: ${storeBranchName}\n- Loại đơn: ${leaveTypeLabel}\n- Ngày: ${dateLabel}${timeLine}\n- Lý do: ${reason}\nVui lòng đăng nhập để duyệt: ${appUrl}`,
+    html: leaveEmailShell(
+      "Đơn xin nghỉ cần duyệt",
+      `
+        <p>Xin chào <strong>${escapeHtml(recipientName)}</strong>,</p>
+        <p><strong>${escapeHtml(employeeName)}</strong> vừa gửi đơn xin nghỉ và đang chờ duyệt.</p>
+        <ul style="padding-left: 18px;">
+          <li><strong>Cửa hàng:</strong> ${escapeHtml(storeBranchName)}</li>
+          <li><strong>Loại đơn:</strong> ${escapeHtml(leaveTypeLabel)}</li>
+          <li><strong>Ngày:</strong> ${escapeHtml(dateLabel)}</li>
+          ${leaveTime ? `<li><strong>Vào lúc:</strong> ${escapeHtml(leaveTime)}</li>` : ""}
+          <li><strong>Lý do:</strong> ${escapeHtml(reason)}</li>
+        </ul>
+        <p style="margin-top: 18px;">
+          <a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#ad3e15;color:#fff;text-decoration:none;padding:10px 16px;border-radius:999px;font-weight:600;">
+            Mở Biên nhận / Đơn xin nghỉ
+          </a>
+        </p>
+      `
+    ),
+  });
+}
+
+export async function sendLeaveRequestDecisionEmail({
+  to,
+  recipientName,
+  employeeName,
+  storeBranchName,
+  leaveTypeLabel,
+  dateLabel,
+  leaveTime,
+  status,
+  reviewerName,
+  reviewNote,
+  appUrl,
+}: {
+  to: string;
+  recipientName: string;
+  employeeName: string;
+  storeBranchName: string;
+  leaveTypeLabel: string;
+  dateLabel: string;
+  leaveTime?: string;
+  status: "approved" | "rejected";
+  reviewerName?: string;
+  reviewNote?: string;
+  appUrl: string;
+}) {
+  const approved = status === "approved";
+  const title = approved ? "Đơn xin nghỉ đã được duyệt" : "Đơn xin nghỉ bị từ chối";
+  const statusLabel = approved ? "Đã duyệt" : "Từ chối";
+  await sendTransactionalEmail({
+    to,
+    subject: `FWF - ${title}: ${employeeName}`,
+    text: `Xin chào ${recipientName}, đơn xin nghỉ của bạn đã được cập nhật.\n- Trạng thái: ${statusLabel}\n- Cửa hàng: ${storeBranchName}\n- Loại đơn: ${leaveTypeLabel}\n- Ngày: ${dateLabel}${leaveTime ? `\n- Vào lúc: ${leaveTime}` : ""}${reviewerName ? `\n- Người duyệt: ${reviewerName}` : ""}${reviewNote ? `\n- Ghi chú: ${reviewNote}` : ""}\nXem chi tiết: ${appUrl}`,
+    html: leaveEmailShell(
+      title,
+      `
+        <p>Xin chào <strong>${escapeHtml(recipientName)}</strong>,</p>
+        <p>Đơn xin nghỉ của bạn đã được cập nhật:</p>
+        <ul style="padding-left: 18px;">
+          <li><strong>Trạng thái:</strong> ${statusLabel}</li>
+          <li><strong>Cửa hàng:</strong> ${escapeHtml(storeBranchName)}</li>
+          <li><strong>Loại đơn:</strong> ${escapeHtml(leaveTypeLabel)}</li>
+          <li><strong>Ngày:</strong> ${escapeHtml(dateLabel)}</li>
+          ${leaveTime ? `<li><strong>Vào lúc:</strong> ${escapeHtml(leaveTime)}</li>` : ""}
+          ${reviewerName ? `<li><strong>Người duyệt:</strong> ${escapeHtml(reviewerName)}</li>` : ""}
+          ${reviewNote ? `<li><strong>Ghi chú:</strong> ${escapeHtml(reviewNote)}</li>` : ""}
+        </ul>
+        <p style="margin-top: 18px;">
+          <a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#ad3e15;color:#fff;text-decoration:none;padding:10px 16px;border-radius:999px;font-weight:600;">
+            Xem đơn xin nghỉ
+          </a>
+        </p>
+      `
+    ),
+  });
+}
+
 export async function sendQuizDeadlineReminderEmail({
   to,
   recipientName,
