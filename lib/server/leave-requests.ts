@@ -4,7 +4,9 @@ import {
   canReviewLeaveRequests,
   canViewAllLeaveRequests,
   isLeaveRequestTypeCode,
+  isValidLeaveSessions,
   leaveTypeLabel,
+  leaveTypeNeedsSessions,
   leaveTypeNeedsTime,
   type LeaveRequestRecord,
   type LeaveRequestStatus,
@@ -50,6 +52,7 @@ async function ensureLeaveRequestSchemaReady() {
   await pgQuery(`alter table leave_requests add column if not exists leave_type text`);
   await pgQuery(`update leave_requests set leave_type = 'AL' where leave_type is null or leave_type = ''`);
   await pgQuery(`alter table leave_requests add column if not exists leave_time text`);
+  await pgQuery(`alter table leave_requests add column if not exists leave_sessions double precision`);
   await pgQuery(
     "create index if not exists idx_leave_requests_status_created on leave_requests(status, created_at desc)"
   );
@@ -79,6 +82,10 @@ function mapLeaveRequestRow(row: Record<string, unknown>): LeaveRequestRecord {
     endDate: String(row.end_date ?? "").slice(0, 10),
     leaveType,
     leaveTime: row.leave_time ? String(row.leave_time) : undefined,
+    leaveSessions:
+      row.leave_sessions === null || row.leave_sessions === undefined || row.leave_sessions === ""
+        ? undefined
+        : Number(row.leave_sessions),
     reason: String(row.reason ?? ""),
     evidenceFileId: row.evidence_file_id ? String(row.evidence_file_id) : undefined,
     evidenceUrl: row.evidence_url ? String(row.evidence_url) : undefined,
@@ -384,6 +391,7 @@ export async function createLeaveRequest(
     endDate: string;
     leaveType?: string;
     leaveTime?: string;
+    leaveSessions?: number;
     reason: string;
     evidenceFileId?: string;
     evidenceUrl?: string;
@@ -403,8 +411,13 @@ export async function createLeaveRequest(
   if (!isLeaveRequestTypeCode(leaveTypeRaw)) throw new Error("Vui lòng chọn loại đơn.");
   const leaveType: LeaveRequestTypeCode = leaveTypeRaw;
   const needsTime = leaveTypeNeedsTime(leaveType);
+  const needsSessions = leaveTypeNeedsSessions(leaveType);
   const endDate = (needsTime ? startDate : input.endDate?.trim()) || "";
   const leaveTime = input.leaveTime?.trim() || undefined;
+  const leaveSessionsRaw =
+    typeof input.leaveSessions === "number" ? input.leaveSessions : Number(input.leaveSessions);
+  const leaveSessions =
+    needsSessions && Number.isFinite(leaveSessionsRaw) ? leaveSessionsRaw : undefined;
   const reason = input.reason?.trim();
 
   if (!employeeName) throw new Error("Vui lòng nhập tên nhân viên.");
@@ -414,6 +427,11 @@ export async function createLeaveRequest(
     throw new Error("Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.");
   }
   if (needsTime && !leaveTime) throw new Error("Vui lòng chọn giờ vào lúc.");
+  if (needsSessions) {
+    if (leaveSessions === undefined || !isValidLeaveSessions(startDate, endDate, leaveSessions)) {
+      throw new Error("Vui lòng chọn số buổi hợp lệ theo khoảng ngày.");
+    }
+  }
   if (!reason) throw new Error("Vui lòng nhập lý do nghỉ.");
 
   const now = new Date().toISOString();
@@ -429,6 +447,7 @@ export async function createLeaveRequest(
     endDate,
     leaveType,
     leaveTime,
+    leaveSessions,
     reason,
     evidenceFileId: input.evidenceFileId,
     evidenceUrl: input.evidenceUrl,
@@ -440,9 +459,9 @@ export async function createLeaveRequest(
   await pgQuery(
     `insert into leave_requests (
       id, requester_user_id, requester_person_id, employee_name, store_branch_id, store_branch_name,
-      start_date, end_date, leave_type, leave_time, reason, evidence_file_id, evidence_url, status, created_at, updated_at, raw_json
+      start_date, end_date, leave_type, leave_time, leave_sessions, reason, evidence_file_id, evidence_url, status, created_at, updated_at, raw_json
     ) values (
-      $1,$2,$3,$4,$5,$6,$7::date,$8::date,$9,$10,$11,$12,$13,'pending',$14::timestamptz,$15::timestamptz,$16::jsonb
+      $1,$2,$3,$4,$5,$6,$7::date,$8::date,$9,$10,$11,$12,$13,$14,'pending',$15::timestamptz,$16::timestamptz,$17::jsonb
     )`,
     [
       record.id,
@@ -455,6 +474,7 @@ export async function createLeaveRequest(
       record.endDate,
       record.leaveType,
       record.leaveTime ?? null,
+      record.leaveSessions ?? null,
       record.reason,
       record.evidenceFileId ?? null,
       record.evidenceUrl ?? null,
@@ -475,7 +495,7 @@ export async function reviewLeaveRequest(
   input: { requestId: string; action: "approve" | "reject"; reviewNote?: string }
 ) {
   const user = await requireUser(sessionUserId);
-  if (!canApproveLeaveRequests(user.role)) throw new Error("Forbidden");
+  if (!canApproveLeaveRequests(user.role, user.department)) throw new Error("Forbidden");
   await ensureLeaveRequestSchemaReady();
 
   const existingRes = await pgQuery("select * from leave_requests where id = $1 limit 1", [input.requestId]);

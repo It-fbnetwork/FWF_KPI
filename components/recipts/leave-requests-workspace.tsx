@@ -33,9 +33,12 @@ import {
   canApproveLeaveRequests,
   canReviewLeaveRequests,
   countLeaveDays,
+  formatLeaveSessions,
+  getLeaveSessionOptions,
   isStoreFrontlineStaff,
   LEAVE_REQUEST_TYPES,
   leaveTypeLabel,
+  leaveTypeNeedsSessions,
   leaveTypeNeedsTime,
   summarizeLeaveRequests,
   type LeaveRequestRecord,
@@ -134,6 +137,7 @@ function downloadLeaveExcel(filename: string, rows: LeaveRequestRecord[]) {
     "Từ ngày",
     "Đến ngày",
     "Số ngày",
+    "Số buổi",
     "Loại đơn",
     "Mã loại",
     "Vào lúc",
@@ -151,6 +155,7 @@ function downloadLeaveExcel(filename: string, rows: LeaveRequestRecord[]) {
     row.startDate,
     row.endDate,
     String(countLeaveDays(row.startDate, row.endDate)),
+    row.leaveSessions !== undefined ? formatLeaveSessions(row.leaveSessions) : "",
     leaveTypeLabel(row.leaveType),
     row.leaveType,
     row.leaveTime ?? "",
@@ -221,7 +226,7 @@ ${sheetXml("Tổng hợp", [["Chỉ số", "Giá trị"], ...summaryRows])}
 export default function LeaveRequestsWorkspace() {
   const { user } = useAuth()
   const canReview = canReviewLeaveRequests(user?.role)
-  const canApprove = canApproveLeaveRequests(user?.role)
+  const canApprove = canApproveLeaveRequests(user?.role, user?.department)
   const isFrontlineStaff = isStoreFrontlineStaff(user?.role, user?.department)
   const showPersonalOnly = isFrontlineStaff || !canReview
   const [viewMode, setViewMode] = useState<"mine" | "manage">(showPersonalOnly ? "mine" : "manage")
@@ -252,10 +257,27 @@ export default function LeaveRequestsWorkspace() {
   const [formEnd, setFormEnd] = useState("")
   const [formLeaveType, setFormLeaveType] = useState<LeaveRequestTypeCode | "">("")
   const [formLeaveTime, setFormLeaveTime] = useState("")
+  const [formLeaveSessions, setFormLeaveSessions] = useState<number | "">("")
   const [formReason, setFormReason] = useState("")
   const [formEvidenceFile, setFormEvidenceFile] = useState<File | null>(null)
   const [formEvidencePreview, setFormEvidencePreview] = useState<string | null>(null)
   const formNeedsTime = leaveTypeNeedsTime(formLeaveType)
+  const formNeedsSessions = leaveTypeNeedsSessions(formLeaveType)
+  const formSessionOptions = useMemo(() => {
+    if (!formNeedsSessions || !formStart) return []
+    const endDate = formEnd || formStart
+    return getLeaveSessionOptions(formStart, endDate)
+  }, [formNeedsSessions, formStart, formEnd])
+
+  useEffect(() => {
+    if (!formNeedsSessions) {
+      setFormLeaveSessions("")
+      return
+    }
+    if (formLeaveSessions !== "" && !formSessionOptions.includes(formLeaveSessions)) {
+      setFormLeaveSessions("")
+    }
+  }, [formNeedsSessions, formSessionOptions, formLeaveSessions])
 
   useEffect(() => {
     setViewMode(showPersonalOnly ? "mine" : "manage")
@@ -368,6 +390,7 @@ export default function LeaveRequestsWorkspace() {
     setFormEnd("")
     setFormLeaveType("")
     setFormLeaveTime("")
+    setFormLeaveSessions("")
     setFormReason("")
     setFormEvidenceFile(null)
   }
@@ -380,6 +403,10 @@ export default function LeaveRequestsWorkspace() {
     }
     if (formNeedsTime && !formLeaveTime) {
       toast({ title: "Vui lòng chọn giờ vào lúc đi muộn / về sớm.", variant: "destructive" })
+      return
+    }
+    if (formNeedsSessions && formLeaveSessions === "") {
+      toast({ title: "Vui lòng chọn số buổi nghỉ phép năm.", variant: "destructive" })
       return
     }
     setSubmitting(true)
@@ -425,6 +452,7 @@ export default function LeaveRequestsWorkspace() {
           endDate,
           leaveType: formLeaveType,
           leaveTime: formNeedsTime ? formLeaveTime : undefined,
+          leaveSessions: formNeedsSessions && formLeaveSessions !== "" ? formLeaveSessions : undefined,
           reason: formReason.trim(),
           evidenceFileId,
           evidenceUrl,
@@ -731,7 +759,11 @@ export default function LeaveRequestsWorkspace() {
                     <p className="text-xs text-[#8a6556] dark:text-orange-100/60">
                       {leaveTypeNeedsTime(row.leaveType)
                         ? `${formatDateVi(row.startDate)}${row.leaveTime ? ` · ${row.leaveTime}` : ""}`
-                        : `${formatDateVi(row.startDate)} → ${formatDateVi(row.endDate)} · ${countLeaveDays(row.startDate, row.endDate)} ngày`}{" "}
+                        : `${formatDateVi(row.startDate)} → ${formatDateVi(row.endDate)} · ${
+                            leaveTypeNeedsSessions(row.leaveType) && row.leaveSessions !== undefined
+                              ? `${formatLeaveSessions(row.leaveSessions)} buổi`
+                              : `${countLeaveDays(row.startDate, row.endDate)} ngày`
+                          }`}{" "}
                       · {leaveTypeLabel(row.leaveType)}
                     </p>
                     <p className="line-clamp-1 text-sm text-[#684336] dark:text-orange-100/70">{row.reason}</p>
@@ -819,6 +851,9 @@ export default function LeaveRequestsWorkspace() {
                         } else {
                           setFormLeaveTime("")
                         }
+                        if (!leaveTypeNeedsSessions(item.code)) {
+                          setFormLeaveSessions("")
+                        }
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
                         selected
@@ -849,6 +884,36 @@ export default function LeaveRequestsWorkspace() {
                     value={formLeaveTime}
                     onChange={(event) => setFormLeaveTime(event.target.value)}
                   />
+                </div>
+              )}
+              {formNeedsSessions && (
+                <div className="space-y-1.5">
+                  <Label className="text-[#684336] dark:text-orange-100/80">Số buổi</Label>
+                  {formSessionOptions.length === 0 ? (
+                    <p className="text-xs text-[#8a6556] dark:text-orange-100/60">
+                      Chọn ngày nghỉ để hiện lựa chọn số buổi (0.5 / 1, 1.5 / 2, …).
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {formSessionOptions.map((option) => {
+                        const selected = formLeaveSessions === option
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => setFormLeaveSessions(option)}
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                              selected
+                                ? "border-[#ad3e15] bg-[#ad3e15] text-white dark:border-orange-400 dark:bg-orange-500 dark:text-[#1f1714]"
+                                : "border-orange-200/90 bg-[#fff8f0] text-[#684336] hover:border-[#ad3e15]/50 hover:text-[#ad3e15] dark:border-orange-400/25 dark:bg-orange-400/10 dark:text-orange-100/85"
+                            }`}
+                          >
+                            {formatLeaveSessions(option)} buổi
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -919,7 +984,9 @@ export default function LeaveRequestsWorkspace() {
                   </span>
                   {!leaveTypeNeedsTime(detail.leaveType) && (
                     <span className="text-[#684336] dark:text-orange-100/70">
-                      {countLeaveDays(detail.startDate, detail.endDate)} ngày nghỉ
+                      {leaveTypeNeedsSessions(detail.leaveType) && detail.leaveSessions !== undefined
+                        ? `${formatLeaveSessions(detail.leaveSessions)} buổi`
+                        : `${countLeaveDays(detail.startDate, detail.endDate)} ngày nghỉ`}
                     </span>
                   )}
                 </div>
@@ -950,6 +1017,14 @@ export default function LeaveRequestsWorkspace() {
                     <p>
                       <span className="text-[#8a6556] dark:text-orange-100/60">Vào lúc:</span>{" "}
                       <span className="font-medium text-[#472317] dark:text-orange-50">{detail.leaveTime}</span>
+                    </p>
+                  )}
+                  {detail.leaveSessions !== undefined && (
+                    <p>
+                      <span className="text-[#8a6556] dark:text-orange-100/60">Số buổi:</span>{" "}
+                      <span className="font-medium text-[#472317] dark:text-orange-50">
+                        {formatLeaveSessions(detail.leaveSessions)}
+                      </span>
                     </p>
                   )}
                   <p>

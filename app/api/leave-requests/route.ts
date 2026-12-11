@@ -33,6 +33,7 @@ export async function POST(request: Request) {
       endDate?: string;
       leaveType?: string;
       leaveTime?: string;
+      leaveSessions?: number;
       reason?: string;
       evidenceFileId?: string;
       evidenceUrl?: string;
@@ -46,6 +47,7 @@ export async function POST(request: Request) {
       endDate: body.endDate ?? "",
       leaveType: body.leaveType,
       leaveTime: body.leaveTime,
+      leaveSessions: body.leaveSessions,
       reason: body.reason ?? "",
       evidenceFileId: body.evidenceFileId,
       evidenceUrl: body.evidenceUrl,
