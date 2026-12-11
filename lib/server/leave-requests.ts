@@ -1,6 +1,8 @@
 import { isAdminLikeRole, type UserAccount, type UserRole } from "@/lib/auth";
 import {
+  canApproveLeaveRequests,
   canReviewLeaveRequests,
+  canViewAllLeaveRequests,
   isLeaveRequestTypeCode,
   leaveTypeLabel,
   leaveTypeNeedsTime,
@@ -100,8 +102,9 @@ function resolveBranchName(branchId?: number | null, fallbackName?: string) {
 
 function canActorSeeRequest(actor: UserAccount, request: LeaveRequestRecord) {
   if (actor.id === request.requesterUserId) return true;
+  if (!canReviewLeaveRequests(actor.role) && !canViewAllLeaveRequests(actor.role)) return false;
+  if (canViewAllLeaveRequests(actor.role) || isAdminLikeRole(actor.role)) return true;
   if (!canReviewLeaveRequests(actor.role)) return false;
-  if (isAdminLikeRole(actor.role) || actor.role === "leader") return true;
   const managedBranches = new Set(actor.storeBranchIds ?? []);
   if (!request.storeBranchId) return managedBranches.size === 0;
   return managedBranches.size === 0 || managedBranches.has(request.storeBranchId);
@@ -196,13 +199,14 @@ async function resolveLeaveReviewerRecipients(record: LeaveRequestRecord) {
     addRecipient(email, email);
   }
 
-  // Chỉ thông báo: Leader Vận hành + Cửa hàng trưởng (cùng cửa hàng của đơn).
+  // Thông báo: Leader Vận hành + Cửa hàng trưởng (cùng cửa hàng) + Hành chính - Nhân sự.
   for (const candidate of users) {
     if (candidate.id === record.requesterUserId || !candidate.email) continue;
 
     const isOpsLeader = candidate.role === "leader" && candidate.department === "Vận hành";
     const isStoreLead = candidate.role === "store_lead";
-    if (!isOpsLeader && !isStoreLead) continue;
+    const isHr = candidate.role === "hr";
+    if (!isOpsLeader && !isStoreLead && !isHr) continue;
 
     if (isStoreLead) {
       const managed = new Set(candidate.storeBranchIds);
@@ -212,6 +216,29 @@ async function resolveLeaveReviewerRecipients(record: LeaveRequestRecord) {
     }
 
     addRecipient(candidate.email, candidate.name);
+  }
+
+  return Array.from(recipients.values());
+}
+
+async function resolveLeaveHrRecipients(excludeEmail?: string) {
+  const users = await loadVerifiedUsersLite();
+  const recipients = new Map<string, { email: string; name: string }>();
+  const excluded = excludeEmail ? normalizeEmail(excludeEmail) : "";
+
+  for (const email of getExtraLeaveNotificationEmails()) {
+    const normalized = normalizeEmail(email);
+    if (!normalized || normalized === excluded) continue;
+    recipients.set(normalized, { email: normalized, name: normalized });
+  }
+
+  for (const candidate of users) {
+    if (candidate.role !== "hr" || !candidate.email) continue;
+    const normalized = normalizeEmail(candidate.email);
+    if (!normalized || normalized === excluded) continue;
+    if (!recipients.has(normalized)) {
+      recipients.set(normalized, { email: normalized, name: candidate.name || normalized });
+    }
   }
 
   return Array.from(recipients.values());
@@ -273,10 +300,8 @@ async function notifyLeaveRequestDecision(record: LeaveRequestRecord) {
   if (record.status !== "approved" && record.status !== "rejected") return;
   try {
     const requester = await resolveLeaveRequesterRecipient(record);
-    const extras = getExtraLeaveNotificationEmails()
-      .filter((email) => email !== requester?.email)
-      .map((email) => ({ email, name: email }));
-    const recipients = [...(requester ? [requester] : []), ...extras];
+    const hrRecipients = await resolveLeaveHrRecipients(requester?.email);
+    const recipients = [...(requester ? [requester] : []), ...hrRecipients];
     if (recipients.length === 0) {
       console.warn(`[leave-email] No decision recipients for ${record.id}`);
       return;
@@ -450,7 +475,7 @@ export async function reviewLeaveRequest(
   input: { requestId: string; action: "approve" | "reject"; reviewNote?: string }
 ) {
   const user = await requireUser(sessionUserId);
-  if (!canReviewLeaveRequests(user.role)) throw new Error("Forbidden");
+  if (!canApproveLeaveRequests(user.role)) throw new Error("Forbidden");
   await ensureLeaveRequestSchemaReady();
 
   const existingRes = await pgQuery("select * from leave_requests where id = $1 limit 1", [input.requestId]);

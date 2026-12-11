@@ -24,6 +24,7 @@ const roleLabels: Record<UserRole, string> = {
   ceo: "CEO",
   employee: "Nhân viên",
   leader: "Trưởng nhóm",
+  hr: "Hành chính - Nhân sự",
   store_staff: "Nhân viên cửa hàng",
   store_trainer: "Đào tạo viên",
   store_manager: "Quản lí khu vực",
@@ -108,6 +109,12 @@ export function AuthShell({ mode }: { mode: AuthMode }) {
       setRole("employee");
     }
   }, [department, role]);
+
+  useEffect(() => {
+    if (role === "hr" && department !== "Hành chính - Nhân sự") {
+      setDepartment("Hành chính - Nhân sự");
+    }
+  }, [role, department]);
 
   useEffect(() => {
     if (role !== "store_technician") {

@@ -906,6 +906,11 @@ function normalizePersonDisplayRole(role: string) {
     case "ceo":
     case "boss":
       return "CEO";
+    case "hr":
+    case "hanh chinh nhan su":
+    case "hành chính - nhân sự":
+    case "hành chính nhân sự":
+      return "Hành chính - Nhân sự";
     default:
       return role.trim();
   }
@@ -1236,6 +1241,10 @@ function mapRequestedRoleToDisplayRole(role: UserRole) {
     return "Kỹ thuật viên";
   }
 
+  if (role === "hr") {
+    return "Hành chính - Nhân sự";
+  }
+
   return "Nhân viên";
 }
 
@@ -1399,6 +1408,13 @@ function normalizeUserRole(role: StoredUserRole): UserRole {
   if (normalized === "ceo") return "ceo";
   if (normalized === "leader") return "leader";
   if (normalized === "employee" || normalized === "nhan vien") return "employee";
+  if (
+    normalized === "hr" ||
+    normalized === "hanh chinh nhan su" ||
+    normalized === "hanh chinh - nhan su"
+  ) {
+    return "hr";
+  }
 
   if (normalized === "store_trainer" || normalized === "trainer") return "store_trainer";
   if (

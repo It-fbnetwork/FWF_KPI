@@ -30,6 +30,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
 import {
+  canApproveLeaveRequests,
   canReviewLeaveRequests,
   countLeaveDays,
   isStoreFrontlineStaff,
@@ -220,6 +221,7 @@ ${sheetXml("Tổng hợp", [["Chỉ số", "Giá trị"], ...summaryRows])}
 export default function LeaveRequestsWorkspace() {
   const { user } = useAuth()
   const canReview = canReviewLeaveRequests(user?.role)
+  const canApprove = canApproveLeaveRequests(user?.role)
   const isFrontlineStaff = isStoreFrontlineStaff(user?.role, user?.department)
   const showPersonalOnly = isFrontlineStaff || !canReview
   const [viewMode, setViewMode] = useState<"mine" | "manage">(showPersonalOnly ? "mine" : "manage")
@@ -986,7 +988,7 @@ export default function LeaveRequestsWorkspace() {
                     </a>
                   </div>
                 )}
-                {canReview && detail.status === "pending" && rejectMode && (
+                {canApprove && detail.status === "pending" && rejectMode && (
                   <div className="space-y-1.5">
                     <Label className="text-[#684336] dark:text-orange-100/80">Lý do từ chối</Label>
                     <Textarea
@@ -999,7 +1001,7 @@ export default function LeaveRequestsWorkspace() {
                   </div>
                 )}
               </div>
-              {canReview && detail.status === "pending" && (
+              {canApprove && detail.status === "pending" && (
                 <DialogFooter className="gap-2 sm:justify-between">
                   {!rejectMode ? (
                     <>

@@ -3,6 +3,7 @@ export type UserRole =
   | "leader"
   | "employee"
   | "admin"
+  | "hr"
   | "store_staff"
   | "store_trainer"
   | "store_manager"
@@ -51,11 +52,16 @@ export const registrationRoles: UserRole[] = [
   "leader",
   "ceo",
   "admin",
+  "hr",
   "store_trainer",
   "store_manager",
   "store_lead",
   "store_technician"
 ];
+
+export function isHrRole(role: UserRole | string | null | undefined) {
+  return role === "hr";
+}
 
 export const storeRegistrationRoles: StoreRole[] = ["store_trainer", "store_manager", "store_lead", "store_technician"];
 

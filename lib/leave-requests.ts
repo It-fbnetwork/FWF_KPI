@@ -67,7 +67,21 @@ export type LeaveRequestSummary = {
   totalLeaveDays: number;
 };
 
+/** Xem/quản lý danh sách đơn + xuất file (gồm HCNS, không nhất thiết được duyệt). */
 export function canReviewLeaveRequests(role: string | null | undefined) {
+  return (
+    role === "admin" ||
+    role === "ceo" ||
+    role === "leader" ||
+    role === "hr" ||
+    role === "store_manager" ||
+    role === "store_trainer" ||
+    role === "store_lead"
+  );
+}
+
+/** Duyệt / từ chối đơn — HCNS không có quyền này. */
+export function canApproveLeaveRequests(role: string | null | undefined) {
   return (
     role === "admin" ||
     role === "ceo" ||
@@ -76,6 +90,15 @@ export function canReviewLeaveRequests(role: string | null | undefined) {
     role === "store_trainer" ||
     role === "store_lead"
   );
+}
+
+/** Hành chính - Nhân sự (và admin/leader) được xem mọi đơn của mọi thành viên. */
+export function canViewAllLeaveRequests(role: string | null | undefined) {
+  return role === "admin" || role === "ceo" || role === "leader" || role === "hr";
+}
+
+export function isHrLeaveWatcher(role: string | null | undefined) {
+  return role === "hr";
 }
 
 /** Nhân viên cửa hàng (không phải cấp duyệt) — luôn quản lý đơn xin nghỉ của bản thân. */

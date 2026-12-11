@@ -78,7 +78,7 @@ type ApprovalRequest = {
     id: string
     email: string
     name: string
-    role: "admin" | "ceo" | "leader" | "employee" | "store_staff" | "store_trainer" | "store_manager" | "store_lead" | "store_technician"
+    role: "admin" | "ceo" | "leader" | "employee" | "hr" | "store_staff" | "store_trainer" | "store_manager" | "store_lead" | "store_technician"
     department: string
     createdAt: string
 }
@@ -88,6 +88,7 @@ const roleDisplayLabel: Record<ApprovalRequest["role"], string> = {
     ceo: "CEO",
     leader: "Trưởng nhóm",
     employee: "Nhân viên",
+    hr: "Hành chính - Nhân sự",
     store_staff: "Nhân viên cửa hàng",
     store_trainer: "Đào tạo viên",
     store_manager: "Quản lí khu vực",

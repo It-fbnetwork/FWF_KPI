@@ -54,6 +54,7 @@ const sectionAccess: Record<RoleKey, SectionKey[]> = {
   ceo: ["overview", "board", "kpi", "reports", "audit"],
   leader: ["overview", "board", "kpi", "audit"],
   employee: ["overview", "board", "kpi"],
+  hr: ["overview", "board", "kpi", "reports"],
   store_staff: ["overview", "board", "kpi"],
   store_trainer: ["overview", "board", "kpi", "audit"],
   store_manager: ["overview", "board", "kpi", "audit"],
@@ -66,6 +67,7 @@ const roles: { id: RoleKey; label: string }[] = [
   { id: "ceo", label: "CEO" },
   { id: "leader", label: "Leader" },
   { id: "employee", label: "Nhân viên" },
+  { id: "hr", label: "Hành chính - Nhân sự" },
   { id: "store_staff", label: "Nhân viên cửa hàng" },
   { id: "store_trainer", label: "Trainer" },
   { id: "store_manager", label: "Quản lí khu vực" },
@@ -123,6 +125,18 @@ const roleData: Record<
     metricDept: "KPI cá nhân tốt",
     metricRisk: "01",
     metricApproval: "02"
+  },
+  hr: {
+    heroTitle: "Theo dõi đơn xin nghỉ và hồ sơ nhân sự toàn công ty",
+    heroDescription:
+      "Hành chính - Nhân sự có thể xem toàn bộ đơn xin nghỉ, xuất báo cáo và hỗ trợ vận hành nhân sự hàng ngày.",
+    heroOnTime: "98%",
+    heroKpi: "90.1",
+    heroPending: "5",
+    metricTasks: "28",
+    metricDept: "HCNS đang vận hành tốt",
+    metricRisk: "01",
+    metricApproval: "04"
   },
   store_staff: {
     heroTitle: "Hôm nay bạn có thể tự quản lý task cửa hàng và cập nhật tiến độ",
