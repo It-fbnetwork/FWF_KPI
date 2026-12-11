@@ -75,6 +75,8 @@ export type LeaveRequestRecord = {
   requesterUserId: string;
   requesterPersonId?: string;
   employeeName: string;
+  /** Mã nhân viên để truy cứu đơn (ví dụ FB003). */
+  employeeCode?: string;
   storeBranchId?: number;
   storeBranchName: string;
   startDate: string;

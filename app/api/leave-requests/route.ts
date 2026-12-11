@@ -11,7 +11,16 @@ export async function GET(request: Request) {
     const from = searchParams.get("from") ?? undefined;
     const to = searchParams.get("to") ?? undefined;
     const mineOnly = searchParams.get("mine") === "1";
-    const requests = await listLeaveRequests(sessionUserId, { status, from, to, mineOnly });
+    const employeeCode = searchParams.get("employeeCode") ?? undefined;
+    const query = searchParams.get("q") ?? undefined;
+    const requests = await listLeaveRequests(sessionUserId, {
+      status,
+      from,
+      to,
+      mineOnly,
+      employeeCode,
+      query,
+    });
     return NextResponse.json({ ok: true, requests });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Failed";
@@ -27,6 +36,7 @@ export async function POST(request: Request) {
     const sessionUserId = await getSessionUserId();
     const body = (await request.json()) as {
       employeeName?: string;
+      employeeCode?: string;
       storeBranchId?: number;
       storeBranchName?: string;
       startDate?: string;
@@ -41,6 +51,7 @@ export async function POST(request: Request) {
 
     const leaveRequest = await createLeaveRequest(sessionUserId, {
       employeeName: body.employeeName ?? "",
+      employeeCode: body.employeeCode,
       storeBranchId: body.storeBranchId,
       storeBranchName: body.storeBranchName,
       startDate: body.startDate ?? "",

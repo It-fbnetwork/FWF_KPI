@@ -47,6 +47,7 @@ type DbUser = {
   email: string;
   password: string;
   personId?: string | null;
+  employeeCode?: string | null;
   role: StoredUserRole;
   department: Department;
   storeRegion?: string;
@@ -81,6 +82,7 @@ type DbPerson = {
   email: string;
   imageURL: string;
   teamId: string;
+  employeeCode?: string | null;
   workingHours: Person["workingHours"];
 };
 
@@ -1203,6 +1205,7 @@ function mapDbUser(user: DbUser): UserAccount {
     email: user.email,
     password: user.password,
     personId: user.personId ?? undefined,
+    employeeCode: user.employeeCode ? String(user.employeeCode) : undefined,
     role: normalizedRole,
     department: user.department,
     storeRegion: user.storeRegion,
@@ -1472,6 +1475,7 @@ function mapDbPerson(person: DbPerson): Person {
     role: normalizePersonDisplayRole(person.role),
     imageURL: person.imageURL,
     email: person.email,
+    employeeCode: person.employeeCode ? String(person.employeeCode) : undefined,
     workingHours: person.workingHours,
     team: normalizeTeamId(person.teamId)
   };
@@ -1496,6 +1500,7 @@ function attachUserProfileToPeople(people: Person[], users: UserAccount[]) {
       storeRegion: user.storeRegion,
       storeBranchIds: user.storeBranchIds ?? [],
       storeLeadUserId: user.storeLeadUserId,
+      employeeCode: person.employeeCode || user.employeeCode,
     };
   });
 }
@@ -1777,6 +1782,7 @@ function mapPgPersonRow(row: Record<string, unknown>): DbPerson {
     email: String(row.email ?? ""),
     imageURL: String(row.image_url ?? "/placeholder.svg"),
     teamId: String(row.team_id ?? "product"),
+    employeeCode: row.employee_code ? String(row.employee_code) : undefined,
     workingHours: (row.working_hours as Person["workingHours"]) ?? { start: "09:00", end: "17:00", timezone: "UTC+7" }
   };
 }
@@ -1788,6 +1794,7 @@ function mapPgUserRow(row: Record<string, unknown>): DbUser {
     email: String(row.email ?? ""),
     password: String(row.password ?? ""),
     personId: (row.person_id as string | null | undefined) ?? undefined,
+    employeeCode: row.employee_code ? String(row.employee_code) : undefined,
     role: String(row.role ?? "employee") as StoredUserRole,
     department: String(row.department ?? "Vận hành") as Department,
     storeRegion: row.store_region as StoreRegion | undefined,

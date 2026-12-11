@@ -6,6 +6,8 @@ export interface Person {
   role: string;
   imageURL: string;
   email: string;
+  /** Mã nhân viên Face Wash Fox (ví dụ FB003). */
+  employeeCode?: string;
   workingHours: {
     start: string; // 24-hour format like "09:00"
     end: string; // 24-hour format like "17:00"

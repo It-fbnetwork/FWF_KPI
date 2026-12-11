@@ -132,6 +132,7 @@ function escapeXml(value: string) {
 function downloadLeaveExcel(filename: string, rows: LeaveRequestRecord[]) {
   const headers = [
     "Mã đơn",
+    "Mã nhân viên",
     "Nhân viên",
     "Cửa hàng",
     "Từ ngày",
@@ -150,6 +151,7 @@ function downloadLeaveExcel(filename: string, rows: LeaveRequestRecord[]) {
   ]
   const bodyRows = rows.map((row) => [
     row.id,
+    row.employeeCode ?? "",
     row.employeeName,
     row.storeBranchName,
     row.startDate,
@@ -246,12 +248,14 @@ export default function LeaveRequestsWorkspace() {
   const [rangeMode, setRangeMode] = useState<RangeMode>("month")
   const [fromDate, setFromDate] = useState(() => toDateInputValue(startOfMonth(new Date())))
   const [toDate, setToDate] = useState(() => toDateInputValue(endOfMonth(new Date())))
+  const [searchQuery, setSearchQuery] = useState("")
   const [createOpen, setCreateOpen] = useState(false)
   const [detail, setDetail] = useState<LeaveRequestRecord | null>(null)
   const [rejectNote, setRejectNote] = useState("")
   const [rejectMode, setRejectMode] = useState(false)
 
   const [formName, setFormName] = useState(user?.name ?? "")
+  const [formEmployeeCode, setFormEmployeeCode] = useState(user?.employeeCode ?? "")
   const [formBranchId, setFormBranchId] = useState<number | "">(userBranches[0]?.id ?? "")
   const [formStart, setFormStart] = useState("")
   const [formEnd, setFormEnd] = useState("")
@@ -286,6 +290,10 @@ export default function LeaveRequestsWorkspace() {
   useEffect(() => {
     setFormName(user?.name ?? "")
   }, [user?.name])
+
+  useEffect(() => {
+    setFormEmployeeCode(user?.employeeCode ?? "")
+  }, [user?.employeeCode])
 
   useEffect(() => {
     if (!formBranchId && userBranches[0]) setFormBranchId(userBranches[0].id)
@@ -327,6 +335,11 @@ export default function LeaveRequestsWorkspace() {
       if (statusFilter !== "all") manageParams.set("status", statusFilter)
       if (fromDate) manageParams.set("from", fromDate)
       if (toDate) manageParams.set("to", toDate)
+      const trimmedSearch = searchQuery.trim()
+      if (trimmedSearch) {
+        if (/^FB\d+$/i.test(trimmedSearch)) manageParams.set("employeeCode", trimmedSearch.toUpperCase())
+        else manageParams.set("q", trimmedSearch)
+      }
 
       const fetches: Array<Promise<Response>> = [
         fetch(`/api/leave-requests?${personalParams.toString()}`, {
@@ -373,7 +386,7 @@ export default function LeaveRequestsWorkspace() {
     } finally {
       setLoading(false)
     }
-  }, [canReview, fromDate, showPersonalOnly, statusFilter, toDate, viewMode])
+  }, [canReview, fromDate, searchQuery, showPersonalOnly, statusFilter, toDate, viewMode])
 
   useEffect(() => {
     void loadRequests()
@@ -385,6 +398,7 @@ export default function LeaveRequestsWorkspace() {
 
   const resetCreateForm = () => {
     setFormName(user?.name ?? "")
+    setFormEmployeeCode(user?.employeeCode ?? "")
     setFormBranchId(userBranches[0]?.id ?? "")
     setFormStart("")
     setFormEnd("")
@@ -446,6 +460,7 @@ export default function LeaveRequestsWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           employeeName: formName.trim() || user?.name,
+          employeeCode: formEmployeeCode.trim() || user?.employeeCode || undefined,
           storeBranchId: typeof formBranchId === "number" ? formBranchId : undefined,
           storeBranchName: selectedBranch?.name,
           startDate: formStart,
@@ -645,6 +660,15 @@ export default function LeaveRequestsWorkspace() {
                 />
               </div>
               <div className="space-y-1.5 md:col-span-2">
+                <Label className="text-[#684336] dark:text-orange-100/80">Tra cứu mã NV / tên</Label>
+                <Input
+                  className={filterControlClass}
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="VD: FB003 hoặc Nguyễn Văn A"
+                />
+              </div>
+              <div className="space-y-1.5 md:col-span-4">
                 <Label className="text-[#684336] dark:text-orange-100/80">Trạng thái</Label>
                 <div className="flex flex-wrap gap-2">
                   {(
@@ -747,7 +771,14 @@ export default function LeaveRequestsWorkspace() {
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-semibold text-[#472317] dark:text-orange-50">{row.employeeName}</p>
+                      <p className="font-semibold text-[#472317] dark:text-orange-50">
+                        {row.employeeName}
+                        {row.employeeCode ? (
+                          <span className="ml-2 text-xs font-semibold text-[#ad3e15] dark:text-orange-300">
+                            {row.employeeCode}
+                          </span>
+                        ) : null}
+                      </p>
                       <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${statusBadgeClass(row.status)}`}>
                         {statusLabel(row.status)}
                       </span>
@@ -788,15 +819,26 @@ export default function LeaveRequestsWorkspace() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label className="text-[#684336] dark:text-orange-100/80">Họ tên</Label>
-              <Input
-                value={formName}
-                onChange={(event) => setFormName(event.target.value)}
-                placeholder="Họ và tên"
-                readOnly={isFrontlineStaff}
-                className={`${filterControlClass} ${isFrontlineStaff ? "bg-[#fff4e6] dark:bg-orange-400/10" : ""}`}
-              />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-[#684336] dark:text-orange-100/80">Họ tên</Label>
+                <Input
+                  value={formName}
+                  onChange={(event) => setFormName(event.target.value)}
+                  placeholder="Họ và tên"
+                  readOnly={isFrontlineStaff}
+                  className={`${filterControlClass} ${isFrontlineStaff ? "bg-[#fff4e6] dark:bg-orange-400/10" : ""}`}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[#684336] dark:text-orange-100/80">Mã nhân viên</Label>
+                <Input
+                  value={formEmployeeCode}
+                  onChange={(event) => setFormEmployeeCode(event.target.value.toUpperCase())}
+                  placeholder="VD: FB003"
+                  className={filterControlClass}
+                />
+              </div>
             </div>
             <div className="space-y-1.5">
               <Label className="text-[#684336] dark:text-orange-100/80">Cửa hàng</Label>
@@ -994,6 +1036,12 @@ export default function LeaveRequestsWorkspace() {
                   <p>
                     <span className="text-[#8a6556] dark:text-orange-100/60">Họ tên:</span>{" "}
                     <span className="font-medium text-[#472317] dark:text-orange-50">{detail.employeeName}</span>
+                  </p>
+                  <p>
+                    <span className="text-[#8a6556] dark:text-orange-100/60">Mã nhân viên:</span>{" "}
+                    <span className="font-medium text-[#472317] dark:text-orange-50">
+                      {detail.employeeCode || "—"}
+                    </span>
                   </p>
                   <p>
                     <span className="text-[#8a6556] dark:text-orange-100/60">Cửa hàng:</span>{" "}

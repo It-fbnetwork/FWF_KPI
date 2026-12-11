@@ -14,6 +14,12 @@ import {
 } from "@/lib/leave-requests";
 import { getAuthState } from "@/lib/server/data";
 import {
+  ensureEmployeeCodeSchemaReady,
+  lookupEmployeeCodeByName,
+  normalizeEmployeeCode,
+  syncStoreEmployeeCodes,
+} from "@/lib/server/employee-codes";
+import {
   isOtpEmailConfigured,
   sendLeaveRequestDecisionEmail,
   sendLeaveRequestPendingEmail,
@@ -25,6 +31,7 @@ let schemaReady = false;
 
 async function ensureLeaveRequestSchemaReady() {
   if (schemaReady) return;
+  await ensureEmployeeCodeSchemaReady();
   await pgQuery(`
     create table if not exists leave_requests (
       id text primary key,
@@ -53,6 +60,7 @@ async function ensureLeaveRequestSchemaReady() {
   await pgQuery(`update leave_requests set leave_type = 'AL' where leave_type is null or leave_type = ''`);
   await pgQuery(`alter table leave_requests add column if not exists leave_time text`);
   await pgQuery(`alter table leave_requests add column if not exists leave_sessions double precision`);
+  await pgQuery(`alter table leave_requests add column if not exists employee_code text`);
   await pgQuery(
     "create index if not exists idx_leave_requests_status_created on leave_requests(status, created_at desc)"
   );
@@ -62,7 +70,28 @@ async function ensureLeaveRequestSchemaReady() {
   await pgQuery(
     "create index if not exists idx_leave_requests_dates on leave_requests(start_date, end_date)"
   );
+  await pgQuery(
+    "create index if not exists idx_leave_requests_employee_code on leave_requests (employee_code) where employee_code is not null and employee_code <> ''"
+  );
   schemaReady = true;
+  // Best-effort: gắn mã NV từ danh sách cửa hàng vào users/people còn thiếu,
+  // rồi backfill mã NV lên đơn nghỉ phép cũ chưa có mã.
+  void syncStoreEmployeeCodes()
+    .then(async () => {
+      await pgQuery(`
+        update leave_requests lr
+        set employee_code = u.employee_code,
+            updated_at = now()
+        from users u
+        where lr.requester_user_id = u.id
+          and (lr.employee_code is null or lr.employee_code = '')
+          and u.employee_code is not null
+          and u.employee_code <> ''
+      `);
+    })
+    .catch((error) => {
+      console.error("[employee-codes] sync failed", error);
+    });
 }
 
 function mapLeaveRequestRow(row: Record<string, unknown>): LeaveRequestRecord {
@@ -73,6 +102,7 @@ function mapLeaveRequestRow(row: Record<string, unknown>): LeaveRequestRecord {
     requesterUserId: String(row.requester_user_id ?? ""),
     requesterPersonId: row.requester_person_id ? String(row.requester_person_id) : undefined,
     employeeName: String(row.employee_name ?? ""),
+    employeeCode: row.employee_code ? normalizeEmployeeCode(String(row.employee_code)) : undefined,
     storeBranchId:
       row.store_branch_id === null || row.store_branch_id === undefined
         ? undefined
@@ -340,7 +370,14 @@ async function notifyLeaveRequestDecision(record: LeaveRequestRecord) {
 
 export async function listLeaveRequests(
   sessionUserId?: string | null,
-  filters?: { status?: LeaveRequestStatus | "all"; from?: string; to?: string; mineOnly?: boolean }
+  filters?: {
+    status?: LeaveRequestStatus | "all";
+    from?: string;
+    to?: string;
+    mineOnly?: boolean;
+    employeeCode?: string;
+    query?: string;
+  }
 ) {
   const user = await requireUser(sessionUserId);
   await ensureLeaveRequestSchemaReady();
@@ -370,6 +407,21 @@ export async function listLeaveRequests(
     }
   }
 
+  const employeeCode = normalizeEmployeeCode(filters?.employeeCode);
+  if (employeeCode) {
+    params.push(employeeCode);
+    where.push(`upper(coalesce(employee_code, '')) = $${params.length}`);
+  }
+
+  const query = String(filters?.query ?? "").trim();
+  if (query && !employeeCode) {
+    params.push(`%${query}%`);
+    const idx = params.length;
+    where.push(
+      `(employee_name ilike $${idx} or coalesce(employee_code, '') ilike $${idx} or store_branch_name ilike $${idx})`
+    );
+  }
+
   const sql = `
     select * from leave_requests
     ${where.length ? `where ${where.join(" and ")}` : ""}
@@ -385,6 +437,7 @@ export async function createLeaveRequest(
   sessionUserId: string | null | undefined,
   input: {
     employeeName: string;
+    employeeCode?: string;
     storeBranchId?: number;
     storeBranchName?: string;
     startDate: string;
@@ -399,6 +452,7 @@ export async function createLeaveRequest(
 ) {
   const user = await requireUser(sessionUserId);
   await ensureLeaveRequestSchemaReady();
+  await syncStoreEmployeeCodes().catch(() => undefined);
 
   const employeeName = input.employeeName.trim() || user.name;
   const storeBranchId =
@@ -419,6 +473,11 @@ export async function createLeaveRequest(
   const leaveSessions =
     needsSessions && Number.isFinite(leaveSessionsRaw) ? leaveSessionsRaw : undefined;
   const reason = input.reason?.trim();
+  const employeeCode =
+    normalizeEmployeeCode(input.employeeCode) ||
+    normalizeEmployeeCode(user.employeeCode) ||
+    (await lookupEmployeeCodeByName(employeeName)) ||
+    undefined;
 
   if (!employeeName) throw new Error("Vui lòng nhập tên nhân viên.");
   if (!storeBranchName) throw new Error("Vui lòng chọn cửa hàng.");
@@ -434,6 +493,20 @@ export async function createLeaveRequest(
   }
   if (!reason) throw new Error("Vui lòng nhập lý do nghỉ.");
 
+  // Persist employee code onto user if still missing.
+  if (employeeCode && !normalizeEmployeeCode(user.employeeCode)) {
+    await pgQuery(`update users set employee_code = $2, updated_at = now() where id = $1 and (employee_code is null or employee_code = '')`, [
+      user.id,
+      employeeCode,
+    ]).catch(() => undefined);
+    if (user.personId) {
+      await pgQuery(
+        `update people set employee_code = $2, updated_at = now() where id = $1 and (employee_code is null or employee_code = '')`,
+        [user.personId, employeeCode]
+      ).catch(() => undefined);
+    }
+  }
+
   const now = new Date().toISOString();
   const id = `leave_${Date.now()}`;
   const record: LeaveRequestRecord = {
@@ -441,6 +514,7 @@ export async function createLeaveRequest(
     requesterUserId: user.id,
     requesterPersonId: user.personId,
     employeeName,
+    employeeCode,
     storeBranchId,
     storeBranchName,
     startDate,
@@ -458,16 +532,17 @@ export async function createLeaveRequest(
 
   await pgQuery(
     `insert into leave_requests (
-      id, requester_user_id, requester_person_id, employee_name, store_branch_id, store_branch_name,
+      id, requester_user_id, requester_person_id, employee_name, employee_code, store_branch_id, store_branch_name,
       start_date, end_date, leave_type, leave_time, leave_sessions, reason, evidence_file_id, evidence_url, status, created_at, updated_at, raw_json
     ) values (
-      $1,$2,$3,$4,$5,$6,$7::date,$8::date,$9,$10,$11,$12,$13,$14,'pending',$15::timestamptz,$16::timestamptz,$17::jsonb
+      $1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10,$11,$12,$13,$14,$15,'pending',$16::timestamptz,$17::timestamptz,$18::jsonb
     )`,
     [
       record.id,
       record.requesterUserId,
       record.requesterPersonId ?? null,
       record.employeeName,
+      record.employeeCode ?? null,
       record.storeBranchId ?? null,
       record.storeBranchName,
       record.startDate,

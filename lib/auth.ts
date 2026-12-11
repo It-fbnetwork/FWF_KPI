@@ -27,6 +27,8 @@ export type UserAccount = {
   email: string;
   password: string;
   personId?: string;
+  /** Mã nhân viên Face Wash Fox (ví dụ FB003). */
+  employeeCode?: string;
   role: UserRole;
   department: Department;
   storeRegion?: string;
